@@ -24,11 +24,19 @@ Reference: `scikit-learn` 1.7. VSL: `v0.2.0` on `main`.
 | `Ridge` / `Lasso` / `ElasticNet` | `ml.Ridge` / `ml.Lasso` / `ml.ElasticNet` |
 | `LogisticRegression` | `ml.LogReg` |
 | `SVC` / `SVR` | `ml.SVM` (kernel via `set_kernel`) |
-| `DecisionTreeClassifier` / `Regressor` | `ml.DecisionTree` |
+| `DecisionTreeClassifier` / `Regressor` | `ml.DecisionTree` / `ml.DecisionTreeRegressor` |
 | `RandomForestClassifier` / `Regressor` | `ml.RandomForest` |
-| `GaussianNB` | `ml.GaussianNB` |
-| `KNeighborsClassifier` | `ml.KNN` |
-| `KMeans` | `ml.Kmeans` |
+| `ExtraTreesRegressor` | `ml.ExtraTreesRegressor` |
+| `GradientBoostingClassifier` / `Regressor` | `ml.GradientBoostingClassifier` / `ml.GradientBoostingRegressor` |
+| `AdaBoostClassifier` | `ml.AdaBoostClassifier` |
+| `GaussianNB` / `MultinomialNB` | `ml.GaussianNB` / `ml.MultinomialNB` |
+| `KNeighborsClassifier` / `Regressor` | `ml.KNN` / `ml.KNNRegressor` |
+| `KMeans` / `DBSCAN` | `ml.Kmeans` / `ml.Dbscan` |
+| `AgglomerativeClustering` | `ml.AgglomerativeClustering` |
+| `GaussianMixture` | `ml.GaussianMixture` |
+| `PCA` / `TruncatedSVD` | `ml.PCA` / `ml.TruncatedSVD` |
+| `HuberRegressor` | `ml.HuberRegressor` |
+| `PolynomialFeatures` + `LinearRegression` | `ml.PolynomialRegression` |
 | `accuracy_score`, `f1_score`, ... | `metrics.accuracy_score`, `.f1_score`, ... |
 | `roc_auc_score`, `log_loss` | `metrics.roc_auc_score`, `.log_loss` |
 | `mean_squared_error`, `r2_score` | `metrics.mean_squared_error`, `.r2_score` |
@@ -36,7 +44,7 @@ Reference: `scikit-learn` 1.7. VSL: `v0.2.0` on `main`.
 | `GridSearchCV`, `cross_val_score` | gap: [#515](https://github.com/vlang-science/vsl/issues/515) |
 | `SelectKBest`, `RFE` | gap: [#588](https://github.com/vlang-science/vsl/issues/588) |
 | `CalibratedClassifierCV` | gap: [#589](https://github.com/vlang-science/vsl/issues/589) |
-| `joblib.dump` / `load` | gap: [#580](https://github.com/vlang-science/vsl/issues/580) |
+| `joblib.dump` / `load` | partial: `LinReg.save_json`, `load_linear_artifact`, LogReg/PCA artifacts; broader gap [#580](https://github.com/vlang-science/vsl/issues/580) |
 
 ## Data: arrays instead of a dataset object
 
@@ -139,11 +147,40 @@ mut nb := ml.GaussianNB.new(mut data, 'gaussian_nb')!
 mut km := ml.Kmeans.new_checked(mut data, 3, 'kmeans')!
 km.initialize_kmeans_plus_plus(42)!
 km.train(ml.TrainConfig{})
+
+// Dimensionality reduction
+mut pca := ml.PCA.new(2)!
+x_train_pca := pca.fit_transform(x_train)!
+x_test_pca := pca.transform(x_test)!
 ```
 
 Predictions are per-row (`predict(x []f64) f64`); loop over your test matrix to
 build a prediction vector. `GaussianNB`, `RandomForest` and `SVM` also expose
 `predict_proba`.
+
+## Saving and loading a model
+
+`LinReg`, `LogReg` and `PCA` write versioned JSON artifacts instead of pickle.
+Loading returns an artifact object that validates the schema before predicting:
+
+```v
+import os
+import vsl.ml
+
+fn main() {
+	mut data := ml.Data.from_raw_xy_sep([[1.0], [2.0], [3.0]], [2.0, 4.0, 6.0])!
+	mut model := ml.LinReg.new(mut data, 'linreg')
+	model.train()
+	path := os.join_path(os.temp_dir(), 'vsl_linreg_artifact.json')
+	model.save_json(path)!
+	artifact := ml.load_linear_artifact(path)!
+	println(artifact.predict([4.0])!)
+	os.rm(path)!
+}
+```
+
+`LogReg.save_json` / `load_logreg_artifact` and `PCA.save_json` /
+`load_pca_artifact` follow the same pattern.
 
 ## Metrics
 
@@ -228,10 +265,11 @@ v run example.v
   ([#514](https://github.com/vlang-science/vsl/issues/514)).
 - No `GridSearchCV` or `cross_val_score`; build loops over `KFold` folds
   yourself ([#515](https://github.com/vlang-science/vsl/issues/515)).
-- No feature selection, calibration, or model persistence
+- No feature selection or probability calibration
   ([#588](https://github.com/vlang-science/vsl/issues/588),
-  [#589](https://github.com/vlang-science/vsl/issues/589),
-  [#580](https://github.com/vlang-science/vsl/issues/580)).
+  [#589](https://github.com/vlang-science/vsl/issues/589)).
+- Model persistence exists only for `LinReg`, `LogReg` and `PCA`
+  ([#580](https://github.com/vlang-science/vsl/issues/580)).
 - Estimator coverage is narrower
   ([#516](https://github.com/vlang-science/vsl/issues/516),
   [#517](https://github.com/vlang-science/vsl/issues/517)).
