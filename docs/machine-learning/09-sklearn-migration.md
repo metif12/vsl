@@ -172,7 +172,10 @@ mut nb := ml.GaussianNB.new(mut data, 'gaussian_nb')!
 // Unsupervised
 mut km := ml.Kmeans.new_checked(mut data, 3, 'kmeans')!
 km.initialize_kmeans_plus_plus(42)!
-km.train(ml.TrainConfig{})
+km.train(ml.TrainConfig{
+	epochs:          100
+	tol_norm_change: 1e-4
+})
 
 // Dimensionality reduction
 mut pca := ml.PCA.new(2)!
