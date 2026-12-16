@@ -82,6 +82,32 @@ split := model_selection.train_test_split(x, y, model_selection.TrainTestSplitCo
 `StratifiedKFold.split(y)`, `LeaveOneOut.split(n)` and `ShuffleSplit.split(n)`
 return index folds compatible with `get_fold_data`.
 
+There is no `cross_val_score`; the equivalent is a loop over the folds:
+
+```v
+module main
+
+import vsl.metrics
+import vsl.ml
+import vsl.model_selection
+
+fn main() {
+	x := [[0.0], [1.0], [2.0], [3.0], [10.0], [11.0], [12.0], [13.0]]
+	y := [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]
+	kf := model_selection.KFold.new(4, true, u32(42))
+	for fold in kf.split(x.len)! {
+		x_train, y_train, x_test, y_test := model_selection.get_fold_data(x, y, fold)
+		mut data := ml.Data.from_raw_xy_sep(x_train, y_train)!
+		mut model := ml.GaussianNB.new(mut data, 'gaussian_nb')!
+		mut y_pred := []f64{cap: x_test.len}
+		for row in x_test {
+			y_pred << model.predict(row)!
+		}
+		println(metrics.accuracy_score(y_test, y_pred)!)
+	}
+}
+```
+
 ## Preprocessing
 
 The scalers follow sklearn's `fit` / `transform` / `fit_transform` contract and
