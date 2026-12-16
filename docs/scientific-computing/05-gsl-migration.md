@@ -84,13 +84,16 @@ fn main() {
 
 GSL's `gsl_fft_complex_radix2_forward` becomes a plan plus a call:
 
-```v ignore
+```v
 import vsl.fft
 
-mut data := []f64{1.0, 0.0, 2.0, 0.0, 3.0, 0.0, 4.0, 0.0} // interleaved re/im
-plan := fft.create_complex_plan_f64(data.len / 2)!
-fft.forward_complex_f64(plan, mut data)
-fft.destroy_plan(plan)
+fn main() {
+	mut data := [f64(1.0), 0.0, 2.0, 0.0, 3.0, 0.0, 4.0, 0.0] // interleaved re/im
+	plan := fft.create_complex_plan_f64(data.len / 2)!
+	fft.forward_complex_f64(plan, mut data)
+	fft.destroy_plan(plan)
+	println(data)
+}
 ```
 
 ## Memory and error handling
