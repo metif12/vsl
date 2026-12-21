@@ -190,10 +190,16 @@ fn test_oracle_dgetrf_nan_input_is_not_silently_finite() {
 fn test_oracle_dsyev_matches_pure_v_core() {
 	n := 4
 	mut a := []f64{len: n * n}
+	// Symmetric by construction: dsyev only promises to read the triangle
+	// selected by `uplo`, and the row-major LAPACKE wrapper transposes the
+	// buffer internally, so a non-symmetric input would hand the two
+	// implementations different matrices.
 	for i in 0 .. n {
-		for j in 0 .. n {
-			a[i * n + j] = math.sin(f64(i) * 0.9 + f64(j) * 0.4) * 0.5 +
+		for j in i .. n {
+			val := math.sin(f64(i) * 0.9 + f64(j) * 0.4) * 0.5 +
 				(if i == j { f64(n) } else { 0.0 })
+			a[i * n + j] = val
+			a[j * n + i] = val
 		}
 	}
 	mut a_public := a.clone()
