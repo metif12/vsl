@@ -5,13 +5,7 @@ import vsl.blas
 import vsl.util
 
 fn main() {
-	backend := $if vsl_blas_cblas {
-		'CBLAS'
-	} $else $if vsl_blas_generic_cblas {
-		'generic CBLAS'
-	} $else {
-		'Pure V'
-	}
+	backend := benchmark_util.blas_backend_name()
 	benchmark_util.print_header('BLAS GEMM Performance Benchmark (${backend})')
 	println('\nSelected backend: ${backend}\n')
 
@@ -55,6 +49,10 @@ fn main() {
 
 		benchmark_util.print_result('dgemm (${backend})', '${m}x${n}x${k}', avg_time,
 			'${gflops:.2f} GFLOPS')
+		flops := 2.0 * f64(m) * f64(n) * f64(k)
+		line_value := benchmark_util.gflops_from_flops(flops, avg_time)
+		benchmark_util.new_bench_line('blas', 'dgemm', 3, '${m}x${n}x${k}', backend, avg_time,
+			.flops, line_value).emit()
 	}
 
 	println('\n${'='.repeat(80)}')

@@ -455,6 +455,28 @@ time. Build and run it once without a backend define and once with
 the same compiler and thread settings; it does not time both backends in one
 process.
 
+### Machine-diffable result lines and the correctness oracle
+
+`blas_bench.v`, `lapack_bench.v` and `compare_backends.v` print one
+`VSLBENCH {json}` line per case with a fixed field order and fixed number
+formatting (`%.12e`), so runs diff line by line:
+
+```
+VSLBENCH {"suite":"blas","routine":"dgemm","level":3,"size":"1000x1000x1000","backend":"pure-v","elapsed_ns":5.554237000000e+07,"gflops":3.600854626837e+01}
+```
+
+Fields: `suite`, `routine`, `level`, `size`, `backend`, `elapsed_ns`, then
+`gflops` for Level-3/LAPACK or `gbps` for Level-1/2. The helpers live in
+[`util/report.v`](util/report.v); the same `VSLBENCH` prefix is what
+`run_matrix.py` collects.
+
+`blas/oracle_test.v` and `lapack/oracle_test.v` check the public API against
+analytically known results with explicit tolerances (and non-finite cases),
+and cross-check it against the pure-V `blas64`/`lapack64` core. Run them with
+`v test blas/oracle_test.v` and `v test lapack/oracle_test.v`. The current
+baseline numbers and the pre-existing gaps they exposed are recorded in
+[`BLAS_LAPACK_BASELINE.md`](BLAS_LAPACK_BASELINE.md).
+
 ### Run a C backend benchmark
 
 The BLAS and LAPACK benchmark sizes are configured in their source files.

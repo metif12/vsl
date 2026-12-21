@@ -5,11 +5,8 @@ import vsl.lapack
 import math
 
 fn main() {
-	$if vsl_lapack_lapacke ? {
-		benchmark_util.print_header('LAPACK Performance Benchmarks (LAPACKE)')
-	} $else {
-		benchmark_util.print_header('LAPACK Performance Benchmarks (Pure V)')
-	}
+	backend := benchmark_util.lapack_backend_name()
+	benchmark_util.print_header('LAPACK Performance Benchmarks (${backend})')
 
 	// Benchmark configuration
 	config := benchmark_util.BenchmarkConfig{
@@ -19,16 +16,23 @@ fn main() {
 	}
 
 	// Linear system solvers
-	benchmark_linear_systems(config)
+	benchmark_linear_systems(config, backend)
 
 	// Matrix factorizations
-	benchmark_factorizations(config)
+	benchmark_factorizations(config, backend)
 
 	// Eigenvalue problems
-	benchmark_eigenvalue(config)
+	benchmark_eigenvalue(config, backend)
 }
 
-fn benchmark_linear_systems(config benchmark_util.BenchmarkConfig) {
+// report_case prints one machine-diffable VSLBENCH line with the GFLOPS
+// implied by the routine's dominant-order floating point operation count.
+fn report_case(routine string, size string, backend string, time_ns f64, flops f64) {
+	gflops := benchmark_util.gflops_from_flops(flops, time_ns)
+	benchmark_util.new_bench_line('lapack', routine, 3, size, backend, time_ns, .flops, gflops).emit()
+}
+
+fn benchmark_linear_systems(config benchmark_util.BenchmarkConfig, backend string) {
 	benchmark_util.print_header('Linear System Solvers')
 	benchmark_util.print_table_header()
 
@@ -57,6 +61,8 @@ fn benchmark_linear_systems(config benchmark_util.BenchmarkConfig) {
 		}
 		mut avg_time := timer.mean_ns(config.iterations)
 		benchmark_util.print_result('dgesv', '${n}x${n}', avg_time, '')
+		// 2/3 n^3 for LU plus 2 n^2 for the triangular solves.
+		report_case('dgesv', '${n}x${n}', backend, avg_time, 2.0 / 3.0 * f64(n) * f64(n) * f64(n) + 2.0 * f64(n) * f64(n))
 
 		// dgetrf - LU factorization
 		a_lu := benchmark_util.random_matrix_colmajor(n, n)
@@ -77,6 +83,8 @@ fn benchmark_linear_systems(config benchmark_util.BenchmarkConfig) {
 		}
 		avg_time = timer.mean_ns(config.iterations)
 		benchmark_util.print_result('dgetrf', '${n}x${n}', avg_time, '')
+		// 2/3 n^3 for the LU factorization of an n x n matrix.
+		report_case('dgetrf', '${n}x${n}', backend, avg_time, 2.0 / 3.0 * f64(n) * f64(n) * f64(n))
 
 		// dpotrf - Cholesky factorization (positive definite)
 		a_chol := benchmark_util.random_positive_definite(n)
@@ -94,10 +102,12 @@ fn benchmark_linear_systems(config benchmark_util.BenchmarkConfig) {
 		}
 		avg_time = timer.mean_ns(config.iterations)
 		benchmark_util.print_result('dpotrf', '${n}x${n}', avg_time, '')
+		// 1/3 n^3 for the Cholesky factorization.
+		report_case('dpotrf', '${n}x${n}', backend, avg_time, 1.0 / 3.0 * f64(n) * f64(n) * f64(n))
 	}
 }
 
-fn benchmark_factorizations(config benchmark_util.BenchmarkConfig) {
+fn benchmark_factorizations(config benchmark_util.BenchmarkConfig, backend string) {
 	benchmark_util.print_header('Matrix Factorizations')
 	benchmark_util.print_table_header()
 
@@ -124,10 +134,12 @@ fn benchmark_factorizations(config benchmark_util.BenchmarkConfig) {
 		}
 		mut avg_time := timer.mean_ns(config.iterations)
 		benchmark_util.print_result('dgeqrf', '${m}x${n}', avg_time, '')
+		// 2 m n^2 - 2/3 n^3 for the QR factorization of an m x n matrix (m >= n).
+		report_case('dgeqrf', '${m}x${n}', backend, avg_time, 2.0 * f64(m) * f64(n) * f64(n) - 2.0 / 3.0 * f64(n) * f64(n) * f64(n))
 	}
 }
 
-fn benchmark_eigenvalue(config benchmark_util.BenchmarkConfig) {
+fn benchmark_eigenvalue(config benchmark_util.BenchmarkConfig, backend string) {
 	benchmark_util.print_header('Eigenvalue Problems')
 	benchmark_util.print_table_header()
 
@@ -156,5 +168,7 @@ fn benchmark_eigenvalue(config benchmark_util.BenchmarkConfig) {
 		}
 		mut avg_time := timer.mean_ns(config.iterations)
 		benchmark_util.print_result('dsyev', '${n}x${n}', avg_time, '')
+		// 4/3 n^3 for the tridiagonal reduction plus the eigenvalue iteration.
+		report_case('dsyev', '${n}x${n}', backend, avg_time, 4.0 / 3.0 * f64(n) * f64(n) * f64(n))
 	}
 }

@@ -7,13 +7,7 @@ import vsl.util
 const level1_batch_repetitions = 100
 
 fn main() {
-	backend := $if vsl_blas_cblas {
-		'CBLAS'
-	} $else $if vsl_blas_generic_cblas {
-		'generic CBLAS'
-	} $else {
-		'Pure V'
-	}
+	backend := benchmark_util.blas_backend_name()
 	benchmark_util.print_header('BLAS Performance Benchmarks (${backend})')
 
 	// Benchmark configuration
@@ -24,16 +18,26 @@ fn main() {
 	}
 
 	// Level 1 BLAS benchmarks
-	benchmark_level1(config)
+	benchmark_level1(config, backend)
 
 	// Level 2 BLAS benchmarks
-	benchmark_level2(config)
+	benchmark_level2(config, backend)
 
 	// Level 3 BLAS benchmarks
-	benchmark_level3(config)
+	benchmark_level3(config, backend)
 }
 
-fn benchmark_level1(config benchmark_util.BenchmarkConfig) {
+// report_case prints one machine-diffable VSLBENCH line. work is the floating
+// point operation count for .flops or the bytes moved for .bandwidth.
+fn report_case(routine string, level int, size string, backend string, time_ns f64, work f64, metric benchmark_util.BenchMetric) {
+	value := match metric {
+		.flops { benchmark_util.gflops_from_flops(work, time_ns) }
+		.bandwidth { benchmark_util.gbps_from_bytes(work, time_ns) }
+	}
+	benchmark_util.new_bench_line('blas', routine, level, size, backend, time_ns, metric, value).emit()
+}
+
+fn benchmark_level1(config benchmark_util.BenchmarkConfig, backend string) {
 	benchmark_util.print_header('Level 1 BLAS - Vector Operations')
 	benchmark_util.print_table_header()
 
@@ -58,6 +62,7 @@ fn benchmark_level1(config benchmark_util.BenchmarkConfig) {
 		}
 		mut avg_time := timer.mean_ns(config.iterations * level1_batch_repetitions)
 		benchmark_util.print_result('ddot', 'n=${size}', avg_time, 'checksum=${checksum}')
+		report_case('ddot', 1, 'n=${size}', backend, avg_time, f64(size) * 16.0, .bandwidth)
 
 		// dnrm2 - Euclidean norm
 		timer = benchmark_util.BenchmarkTimer{}
@@ -76,6 +81,7 @@ fn benchmark_level1(config benchmark_util.BenchmarkConfig) {
 		}
 		avg_time = timer.mean_ns(config.iterations * level1_batch_repetitions)
 		benchmark_util.print_result('dnrm2', 'n=${size}', avg_time, 'checksum=${checksum}')
+		report_case('dnrm2', 1, 'n=${size}', backend, avg_time, f64(size) * 8.0, .bandwidth)
 
 		// dasum - sum of absolute values
 		timer = benchmark_util.BenchmarkTimer{}
@@ -94,6 +100,7 @@ fn benchmark_level1(config benchmark_util.BenchmarkConfig) {
 		}
 		avg_time = timer.mean_ns(config.iterations * level1_batch_repetitions)
 		benchmark_util.print_result('dasum', 'n=${size}', avg_time, 'checksum=${checksum}')
+		report_case('dasum', 1, 'n=${size}', backend, avg_time, f64(size) * 8.0, .bandwidth)
 
 		// daxpy - y = alpha*x + y
 		mut y_copy := y.clone()
@@ -111,6 +118,7 @@ fn benchmark_level1(config benchmark_util.BenchmarkConfig) {
 		}
 		avg_time = timer.mean_ns(config.iterations)
 		benchmark_util.print_result('daxpy', 'n=${size}', avg_time, '')
+		report_case('daxpy', 1, 'n=${size}', backend, avg_time, f64(size) * 24.0, .bandwidth)
 
 		// dscal - x = alpha*x
 		mut x_copy := x.clone()
@@ -127,6 +135,7 @@ fn benchmark_level1(config benchmark_util.BenchmarkConfig) {
 		}
 		avg_time = timer.mean_ns(config.iterations)
 		benchmark_util.print_result('dscal', 'n=${size}', avg_time, '')
+		report_case('dscal', 1, 'n=${size}', backend, avg_time, f64(size) * 16.0, .bandwidth)
 
 		// idamax - index of maximum absolute value
 		timer = benchmark_util.BenchmarkTimer{}
@@ -145,10 +154,11 @@ fn benchmark_level1(config benchmark_util.BenchmarkConfig) {
 		}
 		avg_time = timer.mean_ns(config.iterations * level1_batch_repetitions)
 		benchmark_util.print_result('idamax', 'n=${size}', avg_time, 'checksum=${checksum}')
+		report_case('idamax', 1, 'n=${size}', backend, avg_time, f64(size) * 8.0, .bandwidth)
 	}
 }
 
-fn benchmark_level2(config benchmark_util.BenchmarkConfig) {
+fn benchmark_level2(config benchmark_util.BenchmarkConfig, backend string) {
 	benchmark_util.print_header('Level 2 BLAS - Matrix-Vector Operations')
 	benchmark_util.print_table_header()
 
@@ -177,6 +187,8 @@ fn benchmark_level2(config benchmark_util.BenchmarkConfig) {
 		mut avg_time := timer.mean_ns(config.iterations)
 		gflops := benchmark_util.calculate_gflops_gemv(m, n, avg_time)
 		benchmark_util.print_result('dgemv', '${m}x${n}', avg_time, '${gflops:.2f} GFLOPS')
+		report_case('dgemv', 2, '${m}x${n}', backend, avg_time, 8.0 * (f64(m * n) + f64(n) + 2.0 * f64(m)),
+			.bandwidth)
 
 		// dger - rank-1 update A += alpha*x*y^T
 		mut a_copy := a_flat.clone()
@@ -194,10 +206,12 @@ fn benchmark_level2(config benchmark_util.BenchmarkConfig) {
 		}
 		avg_time = timer.mean_ns(config.iterations)
 		benchmark_util.print_result('dger', '${m}x${n}', avg_time, '')
+		report_case('dger', 2, '${m}x${n}', backend, avg_time, 8.0 * (2.0 * f64(m * n) + f64(m) + f64(n)),
+			.bandwidth)
 	}
 }
 
-fn benchmark_level3(config benchmark_util.BenchmarkConfig) {
+fn benchmark_level3(config benchmark_util.BenchmarkConfig, backend string) {
 	benchmark_util.print_header('Level 3 BLAS - Matrix-Matrix Operations')
 	benchmark_util.print_table_header()
 
@@ -235,6 +249,8 @@ fn benchmark_level3(config benchmark_util.BenchmarkConfig) {
 		mut avg_time := timer.mean_ns(config.iterations)
 		gflops := benchmark_util.calculate_gflops_gemm(m, n, k, avg_time)
 		benchmark_util.print_result('dgemm', '${m}x${n}x${k}', avg_time, '${gflops:.2f} GFLOPS')
+		report_case('dgemm', 3, '${m}x${n}x${k}', backend, avg_time, 2.0 * f64(m) * f64(n) * f64(k),
+			.flops)
 
 		// dsyrk - symmetric rank-k update
 		n_syrk := size
@@ -257,5 +273,7 @@ fn benchmark_level3(config benchmark_util.BenchmarkConfig) {
 		}
 		avg_time = timer.mean_ns(config.iterations)
 		benchmark_util.print_result('dsyrk', '${n_syrk}x${k_syrk}', avg_time, '')
+		report_case('dsyrk', 3, '${n_syrk}x${k_syrk}', backend, avg_time, f64(n_syrk) * f64(n_syrk + 1) * f64(k_syrk),
+			.flops)
 	}
 }
