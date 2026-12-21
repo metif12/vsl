@@ -13,6 +13,9 @@
 #define VSL_DGEMM_KC 256
 #define VSL_DGEMM_MC 72
 #define VSL_DGEMM_NC 512
+// Number of packed B strips (NR columns each) kept in L2 while the A micro-panels
+// stream through L1. 16 strips x 8 doubles x KC = 256 KiB at KC=256.
+#define VSL_DGEMM_JR_BLOCK 16
 #define VSL_DGEMM_STACK_DOUBLES 2048
 #define VSL_DGEMM_POOL_SLOTS 32
 
@@ -477,21 +480,29 @@ static void vsl_blas_dgemm_avx2_kernel(int a_trans, int b_trans, int m, int n, i
 				const double *a_src = a_trans ? (a + (size_t)pc * (size_t)lda + ic)
 											  : (a + (size_t)ic * (size_t)lda + pc);
 				vsl_dgemm_pack_a_panel(a_trans, mb, kb, a_src, lda, a_packed);
-				for (int jr = 0; jr < nb; jr += VSL_DGEMM_NR) {
-					int jb = (nb - jr < VSL_DGEMM_NR) ? (nb - jr) : VSL_DGEMM_NR;
-					const double *bp_strip =
-						b_packed + (size_t)(jr / VSL_DGEMM_NR) * (size_t)kb * VSL_DGEMM_NR;
+				// Block over B strips so the packed B block stays in L2 while the
+				// A micro-panels are streamed through L1 once per block instead of
+				// once per B strip.
+				for (int jr0 = 0; jr0 < nb; jr0 += VSL_DGEMM_JR_BLOCK * VSL_DGEMM_NR) {
+					int jr_end = (nb - jr0 < VSL_DGEMM_JR_BLOCK * VSL_DGEMM_NR)
+						? nb
+						: jr0 + VSL_DGEMM_JR_BLOCK * VSL_DGEMM_NR;
 					for (int ir = 0; ir < mb; ir += VSL_DGEMM_MR) {
 						int ib = (mb - ir < VSL_DGEMM_MR) ? (mb - ir) : VSL_DGEMM_MR;
 						const double *ap_strip =
 							a_packed + (size_t)(ir / VSL_DGEMM_MR) * (size_t)kb * VSL_DGEMM_MR;
-						double *c_tile = c + (size_t)(ic + ir) * (size_t)ldc + (jc + jr);
-						if (ib == VSL_DGEMM_MR && jb == VSL_DGEMM_NR) {
-							vsl_dgemm_ukernel_6x8_full(kb, alpha, ap_strip, bp_strip, beta_eff,
-								c_tile, ldc);
-						} else {
-							vsl_dgemm_ukernel_6x8_edge(kb, ib, jb, alpha, ap_strip, bp_strip,
-								beta_eff, c_tile, ldc);
+						for (int jr = jr0; jr < jr_end; jr += VSL_DGEMM_NR) {
+							int jb = (nb - jr < VSL_DGEMM_NR) ? (nb - jr) : VSL_DGEMM_NR;
+							const double *bp_strip =
+								b_packed + (size_t)(jr / VSL_DGEMM_NR) * (size_t)kb * VSL_DGEMM_NR;
+							double *c_tile = c + (size_t)(ic + ir) * (size_t)ldc + (jc + jr);
+							if (ib == VSL_DGEMM_MR && jb == VSL_DGEMM_NR) {
+								vsl_dgemm_ukernel_6x8_full(kb, alpha, ap_strip, bp_strip,
+									beta_eff, c_tile, ldc);
+							} else {
+								vsl_dgemm_ukernel_6x8_edge(kb, ib, jb, alpha, ap_strip,
+									bp_strip, beta_eff, c_tile, ldc);
+							}
 						}
 					}
 				}
