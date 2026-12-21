@@ -224,3 +224,25 @@ fn test_str_and_print_functions() {
 	assert mat.print_v('%g') == '[][]f64{\n    {1,2},\n    {3,4},\n}'
 	assert mat.print_py('%g') == 'np.matrix([\n    [1,2],\n    [3,4],\n], dtype=float)'
 }
+
+fn test_extract_rows_uses_column_stride() {
+	mat := Matrix.deep2([
+		[1.0, 2.0, 3.0],
+		[4.0, 5.0, 6.0],
+		[7.0, 8.0, 9.0],
+		[10.0, 11.0, 12.0],
+	])
+	sub := mat.extract_rows(1, 3)!
+	assert sub.m == 2
+	assert sub.n == 3
+	assert sub.data == [4.0, 5.0, 6.0, 7.0, 8.0, 9.0]
+	assert sub.get(1, 2) == 9.0
+}
+
+fn test_set_row_non_square() {
+	mut mat := Matrix.new[f64](3, 4)
+	mat.set_row(1, 7.0)
+	assert mat.get_row(0) == [0.0, 0.0, 0.0, 0.0]
+	assert mat.get_row(1) == [7.0, 7.0, 7.0, 7.0]
+	assert mat.get_row(2) == [0.0, 0.0, 0.0, 0.0]
+}

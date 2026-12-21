@@ -250,14 +250,16 @@ pub fn (o &Matrix[T]) extract_rows(start int, endp1 int) !&Matrix[T] {
 			.efailed)
 	}
 	nrow := endp1 - start
-	mut reduced := Matrix.new[T](nrow, o.n)
-	reduced.data = o.data[start * o.m..endp1 * o.m]
-	return reduced
+	return &Matrix[T]{
+		m:    nrow
+		n:    o.n
+		data: o.data[start * o.n..endp1 * o.n]
+	}
 }
 
 // set_row sets the values of a row i with a single value
 pub fn (mut o Matrix[T]) set_row(i int, value T) {
-	for k := i * o.m; k < (i + 1) * o.m; k++ {
+	for k := i * o.n; k < (i + 1) * o.n; k++ {
 		o.data[k] = value
 	}
 }
