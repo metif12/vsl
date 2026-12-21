@@ -446,25 +446,17 @@ pub fn dgesdd(jobz SVDJob, m int, n int, mut a []f64, lda int, s []f64, mut u []
 // diagonal elements (lower trapezoidal if m > n), and U is upper
 // triangular (upper trapezoidal if m < n).
 //
+// A is stored row-major: element (i, j) is a[i*lda + j], with
+// lda >= max(1, n).
+//
 // This is the right-looking Level 3 BLAS version of the algorithm.
 //
 // NOTE: (1) matrix 'a' will be modified
 // (2) ipiv indices are 1-based (i.e. Fortran)
 pub fn dgetrf(m int, n int, mut a []f64, lda int, mut ipiv []int) int {
-	// Convert from row-major (wrapper/C LAPACKE format) to column-major (BLAS/LAPACK format)
-	mut a_col := []f64{len: m * n}
-	for i in 0 .. m {
-		for j in 0 .. n {
-			a_col[i + j * m] = a[i * lda + j] // row-major -> column-major
-		}
-	}
-	ok := lapack64.dgetrf(m, n, mut a_col, m, mut ipiv)
-	// Convert back to row-major
-	for i in 0 .. m {
-		for j in 0 .. n {
-			a[i * lda + j] = a_col[i + j * m] // column-major -> row-major
-		}
-	}
+	// The pure-V core stores A row-major, matching the public row-major
+	// convention, so no layout conversion is needed here.
+	ok := lapack64.dgetrf(m, n, mut a, lda, mut ipiv)
 	// Convert 0-based indices to 1-based indices to match LAPACKE behavior
 	for i in 0 .. ipiv.len {
 		ipiv[i] += 1

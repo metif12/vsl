@@ -8,6 +8,10 @@ import math
 //
 // where A is an n×n matrix and X and B are n×nrhs matrices.
 //
+// A and B are stored row-major: element (i, j) of A is a[i*lda + j] and element
+// (i, j) of B is b[i*ldb + j]. lda must be at least max(1, n) and ldb must be at
+// least max(1, nrhs).
+//
 // The LU decomposition with partial pivoting and row interchanges is used to
 // factor A as
 //
@@ -16,11 +20,11 @@ import math
 // where P is a permutation matrix, L is unit lower triangular, and U is upper
 // triangular. On return, the factors L and U are stored in a; the unit diagonal
 // elements of L are not stored. The row pivot indices that define the
-// permutation matrix P are stored in ipiv.
+// permutation matrix P are stored in ipiv (0-based).
 //
 // The factored form of A is then used to solve the system of equations A * X =
-// B. On entry, b contains the right hand side matrix B. On return, if ok is
-// true, b contains the solution matrix X.
+// B. On entry, b contains the right hand side matrix B. On return, if info is 0,
+// b contains the solution matrix X.
 pub fn dgesv(n int, nrhs int, mut a []f64, lda int, mut ipiv []int, mut b []f64, ldb int) int {
 	if n < 0 {
 		panic(n_lt0)
@@ -31,10 +35,7 @@ pub fn dgesv(n int, nrhs int, mut a []f64, lda int, mut ipiv []int, mut b []f64,
 	if lda < math.max(1, n) {
 		panic(bad_ld_a)
 	}
-	// For column-major format: ldb is the leading dimension (number of rows)
-	// We need ldb >= n (number of rows) and ldb >= nrhs (number of columns)
-	// because dgetrs will call dlaswp with nrhs columns and requires lda >= nrhs
-	if ldb < math.max(1, math.max(n, nrhs)) {
+	if ldb < math.max(1, nrhs) {
 		panic(bad_ld_b)
 	}
 

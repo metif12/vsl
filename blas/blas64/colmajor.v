@@ -243,7 +243,7 @@ pub fn cm_dtrsm(side Side, uplo Uplo, trans_a Transpose, diag Diagonal, m int, n
 					for ii := m - 1; ii >= 0; ii-- {
 						mut tmp := b[ii + j * ldb]
 						for k in ii + 1 .. m {
-							tmp -= a[ii + k * lda] * b[k + j * ldb]
+							tmp -= a[k + ii * lda] * b[k + j * ldb]
 						}
 						if non_unit {
 							tmp /= a[ii + ii * lda]
