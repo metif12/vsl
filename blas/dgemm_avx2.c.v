@@ -9,6 +9,12 @@ import vsl.blas.blas64
 
 fn C.vsl_blas_dgemm_avx2(a_trans int, b_trans int, m int, n int, k int, alpha f64, a &f64, lda int, b &f64, ldb int, beta f64, c &f64, ldc int)
 
+fn C.vsl_blas_dgemm_avx2_pack_b_shared(b_trans int, n int, k int, b &f64, ldb int) voidptr
+
+fn C.vsl_blas_dgemm_avx2_free_shared(raw voidptr)
+
+fn C.vsl_blas_dgemm_avx2_shared_b(a_trans int, b_trans int, m int, n int, k int, alpha f64, a &f64, lda int, b &f64, ldb int, b_packed voidptr, beta f64, c &f64, ldc int)
+
 const dgemm_avx2_parallel_threshold = u64(4_000_000)
 
 fn dgemm_validate_and_trivial(trans_a Transpose, trans_b Transpose, m int, n int, k int, alpha f64, a []f64, lda int, b []f64, ldb int, beta f64, mut c []f64, ldc int) bool {
@@ -112,6 +118,41 @@ fn dgemm_avx2_dispatch(trans_a Transpose, trans_b Transpose, m int, n int, k int
 	flops_work := u64(m) * u64(n) * u64(k)
 	row_blocks := (m + 5) / 6
 	if max_jobs > 1 && row_blocks >= 2 && flops_work >= dgemm_avx2_parallel_threshold {
+		// Pack B once on this thread, then let every worker read it: the
+		// per-worker packing of the same panel grows with the worker count.
+		shared_b := unsafe { C.vsl_blas_dgemm_avx2_pack_b_shared(b_trans_flag, n, k, &b[0], ldb) }
+		if shared_b != voidptr(0) {
+			worker_count := math.min(max_jobs, row_blocks)
+			mut wg := sync.new_waitgroup()
+			wg.add(worker_count - 1)
+			for worker_idx in 1 .. worker_count {
+				row_start := int(((i64(worker_idx) * i64(row_blocks)) / i64(worker_count)) * 6)
+				row_end := int(math.min(i64(m), ((i64(worker_idx + 1) * i64(row_blocks)) / i64(worker_count)) * 6))
+				go fn (row_start int, row_end int, a_trans bool, a_trans_flag int, b_trans_flag int, n int, k int, alpha f64, a []f64, lda int, b []f64, ldb int, shared_b voidptr, beta f64, mut c []f64, ldc int, mut wg sync.WaitGroup) {
+					defer {
+						wg.done()
+					}
+					a_offset := if a_trans { row_start } else { row_start * lda }
+					c_offset := row_start * ldc
+					unsafe {
+						C.vsl_blas_dgemm_avx2_shared_b(a_trans_flag, b_trans_flag,
+							row_end - row_start, n, k, alpha, &a[a_offset], lda, &b[0], ldb,
+							shared_b, beta, &c[c_offset], ldc)
+					}
+				}(row_start, row_end, a_trans, a_trans_flag, b_trans_flag, n, k, alpha, a,
+					lda, b, ldb, shared_b, beta, mut c, ldc, mut wg)
+			}
+			row0_end := math.min(m, (row_blocks / worker_count) * 6)
+			unsafe {
+				C.vsl_blas_dgemm_avx2_shared_b(a_trans_flag, b_trans_flag, row0_end, n, k,
+					alpha, &a[0], lda, &b[0], ldb, shared_b, beta, &c[0], ldc)
+			}
+			wg.wait()
+			unsafe {
+				C.vsl_blas_dgemm_avx2_free_shared(shared_b)
+			}
+			return true
+		}
 		worker_count := math.min(max_jobs, row_blocks)
 		mut wg := sync.new_waitgroup()
 		wg.add(worker_count - 1)

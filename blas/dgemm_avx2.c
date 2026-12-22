@@ -252,6 +252,39 @@ static void vsl_dgemm_pack_b_panel(int b_trans, int kb, int nb, const double *b,
 	}
 }
 
+// Total doubles needed by the shared packed-B buffer. The kernel visits the
+// (jc, pc) blocks in jc-major, pc-minor order, and each block holds
+// NR-padded columns times kb rows.
+static size_t vsl_dgemm_packed_b_doubles(int n, int k) {
+	size_t total = 0;
+	for (int jc = 0; jc < n; jc += VSL_DGEMM_NC) {
+		int nb = (n - jc < VSL_DGEMM_NC) ? (n - jc) : VSL_DGEMM_NC;
+		size_t nb_padded = (size_t)(((nb + VSL_DGEMM_NR - 1) / VSL_DGEMM_NR) * VSL_DGEMM_NR);
+		for (int pc = 0; pc < k; pc += VSL_DGEMM_KC) {
+			int kb = (k - pc < VSL_DGEMM_KC) ? (k - pc) : VSL_DGEMM_KC;
+			total += nb_padded * (size_t)kb;
+		}
+	}
+	return total;
+}
+
+// Packs the whole B once, in the same block order vsl_dgemm_packed_b_doubles
+// accounts for, so every worker reads its panels without repacking.
+__attribute__((target("avx2,fma")))
+static void vsl_dgemm_pack_b_all(int b_trans, int n, int k, const double *b, int ldb, double *bp) {
+	for (int jc = 0; jc < n; jc += VSL_DGEMM_NC) {
+		int nb = (n - jc < VSL_DGEMM_NC) ? (n - jc) : VSL_DGEMM_NC;
+		size_t nb_padded = (size_t)(((nb + VSL_DGEMM_NR - 1) / VSL_DGEMM_NR) * VSL_DGEMM_NR);
+		for (int pc = 0; pc < k; pc += VSL_DGEMM_KC) {
+			int kb = (k - pc < VSL_DGEMM_KC) ? (k - pc) : VSL_DGEMM_KC;
+			const double *b_src = b_trans ? (b + (size_t)jc * (size_t)ldb + pc)
+										  : (b + (size_t)pc * (size_t)ldb + jc);
+			vsl_dgemm_pack_b_panel(b_trans, kb, nb, b_src, ldb, bp);
+			bp += nb_padded * (size_t)kb;
+		}
+	}
+}
+
 #define VSL_DGEMM_FMA_STEP(ap_off, bp_off)               \
 	do {                                                 \
 		b0 = _mm256_load_pd(bp + (bp_off));              \
@@ -511,6 +544,56 @@ static void vsl_blas_dgemm_avx2_kernel(int a_trans, int b_trans, int m, int n, i
 	}
 }
 
+// Same macro-kernel as vsl_blas_dgemm_avx2_kernel, but reads a B panel that
+// was packed once by the caller instead of packing it per worker.
+__attribute__((target("avx2,fma")))
+static void vsl_blas_dgemm_avx2_kernel_packed_b(int a_trans, int m, int n, int k, double alpha,
+	const double *a, int lda, const double *b_packed, double beta, double *c, int ldc,
+	double *a_packed) {
+	size_t b_offset = 0;
+	for (int jc = 0; jc < n; jc += VSL_DGEMM_NC) {
+		int nb = (n - jc < VSL_DGEMM_NC) ? (n - jc) : VSL_DGEMM_NC;
+		size_t nb_padded = (size_t)(((nb + VSL_DGEMM_NR - 1) / VSL_DGEMM_NR) * VSL_DGEMM_NR);
+		for (int pc = 0; pc < k; pc += VSL_DGEMM_KC) {
+			int kb = (k - pc < VSL_DGEMM_KC) ? (k - pc) : VSL_DGEMM_KC;
+			double beta_eff = (pc == 0) ? beta : 1.0;
+			const double *b_block = b_packed + b_offset;
+			b_offset += nb_padded * (size_t)kb;
+			for (int ic = 0; ic < m; ic += VSL_DGEMM_MC) {
+				int mb = (m - ic < VSL_DGEMM_MC) ? (m - ic) : VSL_DGEMM_MC;
+				const double *a_src = a_trans ? (a + (size_t)pc * (size_t)lda + ic)
+											  : (a + (size_t)ic * (size_t)lda + pc);
+				vsl_dgemm_pack_a_panel(a_trans, mb, kb, a_src, lda, a_packed);
+				// Block over B strips so the packed B block stays in L2 while the
+				// A micro-panels are streamed through L1 once per block.
+				for (int jr0 = 0; jr0 < nb; jr0 += VSL_DGEMM_JR_BLOCK * VSL_DGEMM_NR) {
+					int jr_end = (nb - jr0 < VSL_DGEMM_JR_BLOCK * VSL_DGEMM_NR)
+						? nb
+						: jr0 + VSL_DGEMM_JR_BLOCK * VSL_DGEMM_NR;
+					for (int ir = 0; ir < mb; ir += VSL_DGEMM_MR) {
+						int ib = (mb - ir < VSL_DGEMM_MR) ? (mb - ir) : VSL_DGEMM_MR;
+						const double *ap_strip =
+							a_packed + (size_t)(ir / VSL_DGEMM_MR) * (size_t)kb * VSL_DGEMM_MR;
+						for (int jr = jr0; jr < jr_end; jr += VSL_DGEMM_NR) {
+							int jb = (nb - jr < VSL_DGEMM_NR) ? (nb - jr) : VSL_DGEMM_NR;
+							const double *bp_strip =
+								b_block + (size_t)(jr / VSL_DGEMM_NR) * (size_t)kb * VSL_DGEMM_NR;
+							double *c_tile = c + (size_t)(ic + ir) * (size_t)ldc + (jc + jr);
+							if (ib == VSL_DGEMM_MR && jb == VSL_DGEMM_NR) {
+								vsl_dgemm_ukernel_6x8_full(kb, alpha, ap_strip, bp_strip,
+									beta_eff, c_tile, ldc);
+							} else {
+								vsl_dgemm_ukernel_6x8_edge(kb, ib, jb, alpha, ap_strip,
+									bp_strip, beta_eff, c_tile, ldc);
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
 #endif
 
 static void vsl_blas_dgemm_scalar_fallback(int a_trans, int b_trans, int m, int n, int k,
@@ -572,4 +655,71 @@ void vsl_blas_dgemm_avx2(int a_trans, int b_trans, int m, int n, int k, double a
 	}
 #endif
 	vsl_blas_dgemm_scalar_fallback(a_trans, b_trans, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc);
+}
+
+// vsl_blas_dgemm_avx2_pack_b_shared packs the whole B once so every worker of a
+// parallel dgemm can read the same panels. Returns the raw allocation (align to
+// 64 bytes before use), or NULL when the AVX2+FMA kernel is unavailable or the
+// allocation fails.
+void *vsl_blas_dgemm_avx2_pack_b_shared(int b_trans, int n, int k, const double *b, int ldb) {
+#if defined(VSL_DGEMM_HAS_AVX2_FMA)
+	if (n <= 0 || k <= 0) {
+		return NULL;
+	}
+	__builtin_cpu_init();
+	if (!(__builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma"))) {
+		return NULL;
+	}
+	void *raw = vsl_dgemm_alloc_raw(vsl_dgemm_packed_b_doubles(n, k));
+	if (!raw) {
+		return NULL;
+	}
+	double *bp = (double *)(((uintptr_t)raw + 63u) & ~(uintptr_t)63u);
+	vsl_dgemm_pack_b_all(b_trans, n, k, b, ldb, bp);
+	return raw;
+#else
+	(void)b_trans;
+	(void)n;
+	(void)k;
+	(void)b;
+	(void)ldb;
+	return NULL;
+#endif
+}
+
+// vsl_blas_dgemm_avx2_free_shared releases a buffer from
+// vsl_blas_dgemm_avx2_pack_b_shared.
+void vsl_blas_dgemm_avx2_free_shared(void *raw) {
+	free(raw);
+}
+
+// vsl_blas_dgemm_avx2_shared_b computes C = alpha*A*B + beta*C reading the B
+// packed once by vsl_blas_dgemm_avx2_pack_b_shared. It takes its own packed-A
+// workspace, so concurrent workers share only read-only memory.
+void vsl_blas_dgemm_avx2_shared_b(int a_trans, int b_trans, int m, int n, int k, double alpha,
+	const double *a, int lda, const double *b, int ldb, const void *b_packed, double beta,
+	double *c, int ldc) {
+	if (m <= 0 || n <= 0 || k <= 0) {
+		return;
+	}
+#if defined(VSL_DGEMM_HAS_AVX2_FMA)
+	__builtin_cpu_init();
+	if (b_packed != NULL && __builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma")) {
+		size_t m_cap = (size_t)(m < VSL_DGEMM_MC ? m : VSL_DGEMM_MC);
+		size_t k_cap = (size_t)(k < VSL_DGEMM_KC ? k : VSL_DGEMM_KC);
+		size_t m_ceil = ((m_cap + VSL_DGEMM_MR - 1u) / VSL_DGEMM_MR) * VSL_DGEMM_MR;
+		size_t a_doubles = ((m_ceil * k_cap) + 7u) & ~(size_t)7u;
+		int pool_slot = -1;
+		void *heap_raw = NULL;
+		double *a_packed = vsl_dgemm_acquire_ws(a_doubles, &pool_slot, &heap_raw);
+		if (a_packed != NULL) {
+			const double *bp = (const double *)(((uintptr_t)b_packed + 63u) & ~(uintptr_t)63u);
+			vsl_blas_dgemm_avx2_kernel_packed_b(a_trans, m, n, k, alpha, a, lda, bp, beta, c,
+				ldc, a_packed);
+			vsl_dgemm_release_ws(pool_slot, heap_raw);
+			return;
+		}
+	}
+#endif
+	vsl_blas_dgemm_avx2(a_trans, b_trans, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc);
 }
