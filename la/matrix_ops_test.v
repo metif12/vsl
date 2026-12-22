@@ -26,17 +26,15 @@ fn test_det() {
 	mut pivots := []int{len: 2}
 	assert lapack.dgetrf(2, 2, mut lu, 2, mut pivots) == 0
 	assert pivots == [2, 2], 'row-major LAPACK pivots should be 1-based: ${pivots}'
-	assert matrix_det(mat_a) == -14
+	assert math.tolerance(matrix_det(mat_a), -14, matrix_tests_tol)
 	mat_b := Matrix.deep2([
 		[6.0, 1.0, 1.0],
 		[4.0, -2.0, 5.0],
 		[2.0, 8.0, 7.0],
 	])
-	$if macos {
-		assert math.tolerance(matrix_det(mat_b), -306, matrix_tests_tol)
-	} $else {
-		assert matrix_det(mat_b) == -306
-	}
+	// The determinant is a product of LU pivots, so its last bit depends on the
+	// optimizer and the C compiler flags; compare with a tolerance.
+	assert math.tolerance(matrix_det(mat_b), -306, matrix_tests_tol)
 }
 
 fn test_lapacke_pivot_buffers() {
