@@ -75,11 +75,23 @@ pub fn dlarf(side blas.Side, m int, n int, v []f64, incv int, tau f64, mut c []f
 	}
 
 	if applyleft {
-		// Form H * C
-		// w[0:lastc+1] = c[1:lastv+1, 1:lastc+1]ᵀ * v[1:lastv+1,1]
-		blas.dgemv(.trans, lastv + 1, lastc + 1, 1.0, c, ldc, v, incv, 0.0, mut work, 1)
-		// c[0: lastv, 0: lastc] = c[...] - w[0:lastv, 1] * v[1:lastc, 1]ᵀ
-		blas.dger(lastv + 1, lastc + 1, -tau, v, incv, work, 1, mut c, ldc)
+		// Form H * C.
+		mv := lastv + 1
+		nv := lastc + 1
+		// Gather the strided reflector into a contiguous vector so the BLAS
+		// calls below stream linearly instead of touching one cache line per
+		// element. Negative increments keep the original indexing path.
+		vc := if incv == 1 || incv < 0 { v } else { gather_strided(v, mv, incv) }
+		// w[0:nv] = c[0:mv, 0:nv]ᵀ * v[0:mv]
+		blas.dgemv(.trans, mv, nv, 1.0, c, ldc, vc, 1, 0.0, mut work, 1)
+		// c[0:mv, 0:nv] -= tau * v[0:mv] * w[0:nv]ᵀ. The row-major AVX2 dgemm
+		// performs the rank-one update with far better throughput than dger;
+		// dger stays for small blocks where the gemm setup does not pay off.
+		if nv >= 4 && mv >= 8 {
+			blas.dgemm(.no_trans, .no_trans, mv, nv, 1, -tau, vc, 1, work, nv, 1.0, mut c, ldc)
+		} else {
+			blas.dger(mv, nv, -tau, vc, 1, work, 1, mut c, ldc)
+		}
 	} else {
 		// Form C * H
 		// w[0:lastc+1,1] := c[0:lastc+1,0:lastv+1] * v[0:lastv+1,1]
@@ -87,4 +99,14 @@ pub fn dlarf(side blas.Side, m int, n int, v []f64, incv int, tau f64, mut c []f
 		// c[0:lastc+1,0:lastv+1] = c[...] - w[0:lastc+1,0] * v[0:lastv+1,0]ᵀ
 		blas.dger(lastc + 1, lastv + 1, -tau, work, 1, v, incv, mut c, ldc)
 	}
+}
+
+// gather_strided copies n elements of v with positive stride inc into a
+// contiguous slice.
+fn gather_strided(v []f64, n int, inc int) []f64 {
+	mut g := []f64{len: n}
+	for i in 0 .. n {
+		g[i] = v[i * inc]
+	}
+	return g
 }
