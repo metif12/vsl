@@ -203,24 +203,29 @@ fn test_dgeqrf_matches_dgeqr2() {
 
 fn test_gather_strided_copies_strided_elements() {
 	v := [10.0, 99.0, 20.0, 99.0, 30.0, 99.0]
-	g := gather_strided(v, 3, 2)
+	g := gather_strided(v, 3, 3, 2)
 	assert g == [10.0, 20.0, 30.0]
+
+	v_neg := [0.0, 99.0, 30.0, 99.0, 20.0, 99.0, 10.0]
+	g_neg := gather_strided(v_neg, 4, 3, -2)
+	assert g_neg == [10.0, 20.0, 30.0]
 }
 
 // dlarf_left_reference applies H = I - tau*v*vᵀ to a row-major c from the
 // left with plain loops, for v stored with stride incv.
 fn dlarf_left_reference(mut c []f64, m int, n int, ldc int, v []f64, incv int, tau f64) {
+	start_v := if incv < 0 { (m - 1) * -incv } else { 0 }
 	mut w := []f64{len: n}
 	for j in 0 .. n {
 		mut sum := 0.0
 		for i in 0 .. m {
-			sum += c[i * ldc + j] * v[i * incv]
+			sum += c[i * ldc + j] * v[start_v + i * incv]
 		}
 		w[j] = sum
 	}
 	for i in 0 .. m {
 		for j in 0 .. n {
-			c[i * ldc + j] -= tau * v[i * incv] * w[j]
+			c[i * ldc + j] -= tau * v[start_v + i * incv] * w[j]
 		}
 	}
 }
@@ -228,7 +233,7 @@ fn dlarf_left_reference(mut c []f64, m int, n int, ldc int, v []f64, incv int, t
 fn dlarf_left_check(m int, n int, incv int, tau f64) {
 	mut c := qr_random_rowmajor(m, n, u64(m * 1000 + n))
 	mut c_ref := c.clone()
-	v := qr_random_rowmajor(m, incv, u64(n * 1000 + m))
+	v := qr_random_rowmajor(m, math.abs(incv), u64(n * 1000 + m))
 	mut work := []f64{len: n}
 	dlarf(.left, m, n, v, incv, tau, mut c, n, mut work)
 	dlarf_left_reference(mut c_ref, m, n, n, v, incv, tau)
@@ -246,6 +251,34 @@ fn test_dlarf_left_matches_reference_unit_stride() {
 
 fn test_dlarf_left_matches_reference_wide() {
 	dlarf_left_check(13, 47, 18, 0.5)
+}
+
+fn test_dlarf_left_matches_reference_negative_unit_stride() {
+	dlarf_left_check(17, 6, -1, -0.75)
+	dlarf_left_check(5, 3, -1, 1.15)
+}
+
+fn test_dlarf_left_matches_reference_negative_stride() {
+	dlarf_left_check(19, 7, -2, 0.85)
+	dlarf_left_check(6, 3, -2, -0.45)
+}
+
+fn test_dlarf_left_negative_stride_trailing_zeros() {
+	m := 12
+	n := 5
+	for incv in [-1, -2] {
+		mut c := qr_random_rowmajor(m, n, u64(100 + math.abs(incv)))
+		mut c_ref := c.clone()
+		mut v := qr_random_rowmajor(m, math.abs(incv), u64(200 + math.abs(incv)))
+		// Zero out the last two logical elements (stored at the front when incv < 0).
+		v[0] = 0.0
+		v[math.abs(incv)] = 0.0
+		mut work := []f64{len: n}
+		dlarf(.left, m, n, v, incv, 0.65, mut c, n, mut work)
+		dlarf_left_reference(mut c_ref, m, n, n, v, incv, 0.65)
+		err := qr_max_abs_diff(c, c_ref)
+		assert err < 1e-13, 'dlarf left trailing zeros incv=${incv}: err=${err}'
+	}
 }
 
 fn test_dlarf_left_zero_tau_is_noop() {

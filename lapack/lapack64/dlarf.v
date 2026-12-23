@@ -78,10 +78,10 @@ pub fn dlarf(side blas.Side, m int, n int, v []f64, incv int, tau f64, mut c []f
 		// Form H * C.
 		mv := lastv + 1
 		nv := lastc + 1
-		// Gather the strided reflector into a contiguous vector so the BLAS
-		// calls below stream linearly instead of touching one cache line per
-		// element. Negative increments keep the original indexing path.
-		vc := if incv == 1 || incv < 0 { v } else { gather_strided(v, mv, incv) }
+		// Gather strided or negative-increment reflectors into a contiguous vector
+		// so the BLAS calls below stream linearly instead of touching one cache
+		// line per element or relying on strided rank-1 updates.
+		vc := if incv == 1 { v } else { gather_strided(v, m, mv, incv) }
 		// w[0:nv] = c[0:mv, 0:nv]ᵀ * v[0:mv]
 		blas.dgemv(.trans, mv, nv, 1.0, c, ldc, vc, 1, 0.0, mut work, 1)
 		// c[0:mv, 0:nv] -= tau * v[0:mv] * w[0:nv]ᵀ. The row-major AVX2 dgemm
@@ -101,12 +101,14 @@ pub fn dlarf(side blas.Side, m int, n int, v []f64, incv int, tau f64, mut c []f
 	}
 }
 
-// gather_strided copies n elements of v with positive stride inc into a
+// gather_strided copies the first active n elements of a logical vector of
+// length len_v stored in v with stride inc (positive or negative) into a
 // contiguous slice.
-fn gather_strided(v []f64, n int, inc int) []f64 {
+fn gather_strided(v []f64, len_v int, n int, inc int) []f64 {
 	mut g := []f64{len: n}
+	start := if inc < 0 { (len_v - 1) * -inc } else { 0 }
 	for i in 0 .. n {
-		g[i] = v[i * inc]
+		g[i] = v[start + i * inc]
 	}
 	return g
 }
