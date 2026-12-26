@@ -201,12 +201,16 @@ int vsl_blas64_cm_dtrsm_avx2(int side, int uplo, int trans, int diag, int m, int
 		vsl_cm_dtrsm_right(lower, a_trans, non_unit, m, n, alpha, a, lda, b, ldb);
 		return 1;
 	}
-	size_t pack_bytes = (size_t)VSL_CM_DTRSM_NR * (size_t)m * sizeof(double);
+	size_t pack_elems = (size_t)VSL_CM_DTRSM_NR * (size_t)m;
+	if (pack_elems > (SIZE_MAX - 64u) / sizeof(double)) {
+		return 0;
+	}
+	size_t pack_bytes = pack_elems * sizeof(double);
 	__attribute__((aligned(64))) double stack_pack[VSL_CM_DTRSM_NR * 128];
 	double *pack = stack_pack;
 	void *heap = NULL;
 	if (pack_bytes > sizeof(stack_pack)) {
-		heap = malloc(pack_bytes + 64u);
+		heap = calloc(pack_bytes + 64u, 1u);
 		if (!heap) {
 			return 0;
 		}
